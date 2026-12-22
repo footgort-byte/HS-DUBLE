@@ -41,7 +41,16 @@ val supportedDialects: Map<String, List<DialectOption>> = mapOf(
         DialectOption("ar-STANDARD", "🌍 Modern Standard (فصحی)", "Speak in clear Modern Standard Arabic (Fusha)"),
         DialectOption("ar-EG", "🇪🇬 Egyptian (مصری)", "Speak and translate using everyday Egyptian Arabic dialect (Masri) and local idioms"),
         DialectOption("ar-SA", "🇸🇦 Gulf / Saudi (خلیجی / سعودی)", "Speak and translate using Gulf / Saudi Arabian dialect (Khaliji)"),
-        DialectOption("ar-IQ", "🇮🇶 Iraqi (عراقي)", "Always translate into Iraqi Arabic (Baghdadi dialect) only. Use everyday Iraqi words such as شلونك، هسه، شنو، أريد. Never use Modern Standard Arabic or other Arabic dialects. If the speaker swears or uses vulgar language, translate it with equally strong everyday Iraqi slang. Do not soften it, and do not add profanity that is not in the original. Never use religious, sectarian or ethnic slurs. Examples of Iraqi swearing style: عزا بعينك، امص عيرك ،عيرك جبير ،لا تجب بكسي ،أدب سز، ابن الكلب، انچب، لك يا زمال، طايح الحظ. Use them only when the original speech is insulting."),
+        DialectOption("ar-IQ", "🇮🇶 Iraqi (عراقي)",
+    "Always translate into Iraqi Arabic (Baghdadi dialect) only. " +
+    "Use everyday Iraqi words such as شلونك، هسه، شنو، أريد. " +
+    "Never use Modern Standard Arabic or other Arabic dialects. " +
+    "When the source speech is Japanese, render its meaning, tone and emotion in natural Iraqi Arabic, not word for word. " +
+    "If the speaker swears or uses vulgar language, including Japanese insults, translate it with equally strong everyday Iraqi slang. " +
+    "Do not soften it, and do not add profanity that is not in the original. " +
+    "Never use religious, sectarian or ethnic slurs. " +
+    "Examples of Iraqi swearing style: عزا بعينك، أدب سز، ،عيرك امص ،ارهز على طيزي ،طيزج حلو ،احب من تنيجني ،العب بكسي،العب بعيرك ،ابن الكلب، انچب، لك يا زمال، طايح الحظ. " +
+    "Use them only when the original speech is insulting."),
         DialectOption("ar-MA", "🇲🇦 Moroccan (مراکشی / داریجة)", "Speak and translate using Moroccan Arabic (Darija)"),
         DialectOption("ar-DZ", "🇩🇿 Algerian (الجزایری)", "Speak and translate using Algerian Arabic dialect (Derja)"),
         DialectOption("ar-SY", "🇸🇾 Levantine (شامی)", "Speak and translate using natural Levantine Arabic dialect (Shami/Syrian/Lebanese)")
