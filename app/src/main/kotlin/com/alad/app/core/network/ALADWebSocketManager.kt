@@ -271,7 +271,7 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
                         put("disabled", false)
                         put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
                         put("endOfSpeechSensitivity", "END_SENSITIVITY_LOW")
-                        put("prefixPaddingMs", 40)
+                        put("prefixPaddingMs", 300)
                         put("silenceDurationMs", 700)
                     })
                 })
@@ -301,9 +301,32 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
         ws.send(setupPayload.toString())
     }
 
+    private var inputGain = 1f
+
+    // Raises whispers and quiet speech (16-bit little-endian PCM) without clipping loud parts.
+    private fun boostQuietAudio(pcm: ByteArray): ByteArray {
+        val samples = ShortArray(pcm.size / 2) { i ->
+            ((pcm[2 * i].toInt() and 0xFF) or (pcm[2 * i + 1].toInt() shl 8)).toShort()
+        }
+        val peak = samples.maxOfOrNull { kotlin.math.abs(it.toInt()) } ?: 0
+        if (peak < 150) return pcm // near silence: do not amplify noise
+
+        val wanted = (20000f / peak).coerceIn(1f, 6f)
+        // Drop the gain at once for loud audio, raise it gradually for quiet audio.
+        inputGain = if (wanted < inputGain) wanted else inputGain + (wanted - inputGain) * 0.3f
+
+        val out = pcm.copyOf()
+        for (i in samples.indices) {
+            val v = (samples[i] * inputGain).toInt().coerceIn(-32768, 32767)
+            out[2 * i] = v.toByte()
+            out[2 * i + 1] = (v shr 8).toByte()
+        }
+        return out
+    }
+
     fun sendAudioData(pcmData: ByteArray) {
         if (pcmData.isEmpty()) return
-        val base64Audio = Base64.encodeToString(pcmData, Base64.NO_WRAP)
+        val base64Audio = Base64.encodeToString(boostQuietAudio(pcmData), Base64.NO_WRAP)
         synchronized(lock) {
             if (!isSetupComplete) {
                 pendingAudio.addLast(base64Audio)
