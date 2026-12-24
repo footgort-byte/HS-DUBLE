@@ -59,6 +59,7 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
     private var targetLang = ""
     private var voicePersona = "Puck"
     private var targetDialect = ""
+    private var japaneseIraqiMode = false
 
     /** Conexão nova (limpa o handle de sessão anterior). */
     fun connect(
@@ -67,13 +68,15 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
         targetLang: String,
         voicePersona: String = "Puck",
         dubbingMode: String = "HYBRID",
-        targetDialect: String = ""
+        targetDialect: String = "",
+        japaneseIraqiMode: Boolean = false
     ) {
         synchronized(lock) {
             this.apiKey = apiKey
             this.targetLang = targetLang
             this.voicePersona = voicePersona
             this.targetDialect = targetDialect
+            this.japaneseIraqiMode = japaneseIraqiMode
             wantConnected = true
             resumptionHandle = null
             attempt = 0
@@ -233,7 +236,12 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
     private fun sendGeminiSetup(ws: WebSocket) {
         val targetLangCode = targetLang.split("-")[0]
 
-        val dialectInstruction = com.alad.app.presentation.main.supportedDialects[targetLangCode]
+        val dialectInstruction = if (japaneseIraqiMode) {
+            "Translate spoken Japanese into natural Iraqi Arabic (Iraqi dialect, colloquial Iraqi vocabulary). " +
+                "Preserve the original meaning, tone, intent, names, short phrases, single words, slang, and profanity faithfully. " +
+                "Do not summarize, censor, soften, omit, or add explanations. Translate even brief utterances. " +
+                "Output only the Iraqi Arabic translation as spoken audio, with a clear natural female voice."
+        } else com.alad.app.presentation.main.supportedDialects[targetLangCode]
             ?.find { it.code.equals(targetDialect, ignoreCase = true) }
             ?.promptInstruction
             ?: if (targetDialect.isNotEmpty()) "Speak and translate in $targetDialect dialect" else ""
@@ -271,7 +279,7 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
                 if (dialectInstruction.isNotEmpty()) {
                     put("systemInstruction", JSONObject().apply {
                         put("parts", JSONArray().put(JSONObject().apply {
-                            put("text", "You are an expert real-time AI live audio dubber. $dialectInstruction. Maintain natural pacing and high clarity.")
+                            put("text", if (japaneseIraqiMode) dialectInstruction else "You are an expert real-time AI live audio dubber. $dialectInstruction. Maintain natural pacing and high clarity.")
                         }))
                     })
                 }
