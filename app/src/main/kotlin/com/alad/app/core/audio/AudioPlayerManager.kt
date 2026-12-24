@@ -1,3 +1,4 @@
+
 package com.alad.app.core.audio
 
 import android.content.Context
@@ -14,66 +15,129 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicInteger
 
 class AudioPlayerManager(private val context: Context) {
+
     private var audioTrack: AudioTrack? = null
+    private var originalAudioTrack: AudioTrack? = null
+
     private var audioManager: AudioManager? = null
     private var focusRequest: AudioFocusRequest? = null
 
-    private val playerScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-    private val audioChannel = Channel<ByteArray>(Channel.UNLIMITED)
+    private val playerScope =
+        CoroutineScope(Dispatchers.IO + SupervisorJob())
+
+    private val audioChannel =
+        Channel<ByteArray>(Channel.UNLIMITED)
+
+    // طابور مستقل للصوت الأصلي المحسّن.
+    private val originalAudioChannel =
+        Channel<ByteArray>(
+            capacity = 8,
+            onBufferOverflow = BufferOverflow.DROP_OLDEST
+        )
+
     private var playbackJob: Job? = null
-    private val pendingBytes = AtomicInteger(0) // الصوت المنتظر بالطابور
+    private var originalPlaybackJob: Job? = null
+
+    private val pendingBytes = AtomicInteger(0)
+
     private var currentSpeed = 1.0f
 
-    private var initialMusicVolume: Int = -1   // base usada para a proporção do mixer
-    private var restoreMusicVolume: Int = -1    // volume real do usuário, restaurado ao parar
-    private var maxMusicVolume: Int = 15
+    private var initialMusicVolume = -1
+    private var restoreMusicVolume = -1
+    private var maxMusicVolume = 15
+
+    @Volatile
+    private var currentVolume = 1.0f
+
+    @Volatile
+    private var isDubbingMuted = false
+
+    @Volatile
+    private var currentVoicePersona = "Puck"
+
+    @Volatile
+    private var originalMonitorVolume = 1.0f
+
+    @Volatile
+    private var originalMonitorMuted = false
+
+    @Volatile
+    private var isStarted = false
 
     companion object {
         private const val TAG = "AudioPlayerManager"
-        private const val SAMPLE_RATE = 24000
-        private const val CHANNEL_CONFIG = AudioFormat.CHANNEL_OUT_MONO
-        private const val AUDIO_FORMAT = AudioFormat.ENCODING_PCM_16BIT
-        private const val BYTES_PER_SECOND = SAMPLE_RATE * 2
-    }
 
-    @Volatile private var currentVolume: Float = 1.0f
-    @Volatile private var isDubbingMuted: Boolean = false
-    @Volatile private var currentVoicePersona: String = "Puck"
+        // صوت الترجمة
+        private const val SAMPLE_RATE = 24000
+
+        // الصوت الأصلي الملتقط
+        private const val ORIGINAL_SAMPLE_RATE = 16000
+
+        private const val CHANNEL_CONFIG =
+            AudioFormat.CHANNEL_OUT_MONO
+
+        private const val AUDIO_FORMAT =
+            AudioFormat.ENCODING_PCM_16BIT
+
+        private const val BYTES_PER_SECOND =
+            SAMPLE_RATE * 2
+    }
 
     fun setVoicePersona(persona: String) {
         currentVoicePersona = persona
-        Log.d(TAG, "Active voice persona set to: $persona")
+        Log.d(TAG, "Voice persona: $persona")
     }
 
     fun start() {
-        audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        if (isStarted) return
+
+        audioManager =
+            context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
         try {
-            initialMusicVolume = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: -1
+            initialMusicVolume =
+                audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: -1
+
             restoreMusicVolume = initialMusicVolume
-            maxMusicVolume = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 15
+
+            maxMusicVolume =
+                audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 15
+
             if (initialMusicVolume <= 0) {
-                initialMusicVolume = (maxMusicVolume * 0.7f).toInt().coerceAtLeast(1)
+                initialMusicVolume =
+                    (maxMusicVolume * 0.7f).toInt().coerceAtLeast(1)
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Could not query STREAM_MUSIC volume", e)
+            Log.w(TAG, "Could not query music volume", e)
         }
 
-        val audioAttributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ASSISTANT)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-            .build()
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-                .setAudioAttributes(audioAttributes)
-                .setAcceptsDelayedFocusGain(true)
-                .setOnAudioFocusChangeListener { }
+        val translationAttributes =
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                 .build()
+
+        val originalAttributes =
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+
+        // Audio focus
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            focusRequest =
+                AudioFocusRequest.Builder(
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+                )
+                    .setAudioAttributes(translationAttributes)
+                    .setAcceptsDelayedFocusGain(true)
+                    .setOnAudioFocusChangeListener { }
+                    .build()
 
             audioManager?.requestAudioFocus(focusRequest!!)
         } else {
@@ -85,40 +149,109 @@ class AudioPlayerManager(private val context: Context) {
             )
         }
 
-        val minBufferSize = AudioTrack.getMinBufferSize(SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT)
-        val bufferSize = maxOf(minBufferSize, 4096 * 2)
+        // مشغّل صوت الترجمة 24kHz
+        val translationMinBuffer =
+            AudioTrack.getMinBufferSize(
+                SAMPLE_RATE,
+                CHANNEL_CONFIG,
+                AUDIO_FORMAT
+            )
 
-        val audioFormat = AudioFormat.Builder()
-            .setSampleRate(SAMPLE_RATE)
-            .setChannelMask(CHANNEL_CONFIG)
-            .setEncoding(AUDIO_FORMAT)
-            .build()
+        if (translationMinBuffer <= 0) {
+            Log.e(TAG, "Invalid translation buffer")
+            return
+        }
 
-        audioTrack = AudioTrack.Builder()
-            .setAudioAttributes(audioAttributes)
-            .setAudioFormat(audioFormat)
-            .setBufferSizeInBytes(bufferSize)
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
-            .build()
+        val translationFormat =
+            AudioFormat.Builder()
+                .setSampleRate(SAMPLE_RATE)
+                .setChannelMask(CHANNEL_CONFIG)
+                .setEncoding(AUDIO_FORMAT)
+                .build()
 
-        audioTrack?.play()
+        audioTrack =
+            AudioTrack.Builder()
+                .setAudioAttributes(translationAttributes)
+                .setAudioFormat(translationFormat)
+                .setBufferSizeInBytes(
+                    maxOf(translationMinBuffer, 8192)
+                )
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .setPerformanceMode(
+                    AudioTrack.PERFORMANCE_MODE_LOW_LATENCY
+                )
+                .build()
+
+        // مشغّل الصوت الأصلي المحسّن 16kHz
+        val originalMinBuffer =
+            AudioTrack.getMinBufferSize(
+                ORIGINAL_SAMPLE_RATE,
+                CHANNEL_CONFIG,
+                AUDIO_FORMAT
+            )
+
+        if (originalMinBuffer <= 0) {
+            Log.e(TAG, "Invalid original audio buffer")
+            releaseTracks()
+            return
+        }
+
+        val originalFormat =
+            AudioFormat.Builder()
+                .setSampleRate(ORIGINAL_SAMPLE_RATE)
+                .setChannelMask(CHANNEL_CONFIG)
+                .setEncoding(AUDIO_FORMAT)
+                .build()
+
+        originalAudioTrack =
+            AudioTrack.Builder()
+                .setAudioAttributes(originalAttributes)
+                .setAudioFormat(originalFormat)
+                .setBufferSizeInBytes(
+                    maxOf(originalMinBuffer, 4096 * 2)
+                )
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .setPerformanceMode(
+                    AudioTrack.PERFORMANCE_MODE_LOW_LATENCY
+                )
+                .build()
+
+        if (audioTrack?.state != AudioTrack.STATE_INITIALIZED ||
+            originalAudioTrack?.state != AudioTrack.STATE_INITIALIZED
+        ) {
+            Log.e(TAG, "AudioTrack initialization failed")
+            releaseTracks()
+            return
+        }
+
+        try {
+            audioTrack?.play()
+            originalAudioTrack?.play()
+        } catch (e: Exception) {
+            Log.e(TAG, "AudioTrack play error", e)
+            releaseTracks()
+            return
+        }
+
+        isStarted = true
         currentSpeed = 1.0f
 
+        // تشغيل صوت الترجمة
         playbackJob = playerScope.launch {
             var prevSample = 0f
+
             for (chunk in audioChannel) {
-                val waiting = pendingBytes.addAndGet(-chunk.size)
+                val waiting =
+                    pendingBytes.addAndGet(-chunk.size)
+
                 if (isDubbingMuted || currentVolume <= 0.01f) {
                     continue
                 }
 
                 try {
-                    runCatching { adjustSpeed(waiting) } // فشل التسريع ما يقطع الصوت
+                    runCatching { adjustSpeed(waiting) }
 
-                    // Direct software PCM scaling with logarithmic curve for 100% audible control on all devices
-                    val vol = currentVolume.coerceIn(0f, 1f)
-                    val gain = vol
+                    val gain = currentVolume.coerceIn(0f, 1f)
                     val persona = currentVoicePersona
 
                     val processedChunk = ByteArray(chunk.size)
@@ -126,143 +259,301 @@ class AudioPlayerManager(private val context: Context) {
 
                     for (i in 0 until numSamples) {
                         val byteIndex = i * 2
-                        val low = chunk[byteIndex].toInt() and 0xFF
-                        val high = chunk[byteIndex + 1].toInt()
-                        val input = ((high shl 8) or low).toShort().toFloat()
+
+                        val low =
+                            chunk[byteIndex].toInt() and 0xFF
+
+                        val high =
+                            chunk[byteIndex + 1].toInt()
+
+                        val input =
+                            ((high shl 8) or low).toShort().toFloat()
+
                         var sample = input
 
-                        // 1. Voice Persona Character Filtering (DSP timbre shaping)
                         sample = when (persona) {
                             "Charon" -> {
-                                // Deep & Resonant: warm low-end boost and smooth high roll-off
-                                val filtered = (sample * 0.70f) + (prevSample * 0.30f)
+                                val filtered =
+                                    (sample * 0.70f) +
+                                    (prevSample * 0.30f)
                                 filtered * 1.08f
                             }
+
                             "Puck" -> {
-                                // Energetic & Crisp: presence high-shelf boost
                                 val diff = sample - prevSample
                                 (sample * 0.85f) + (diff * 0.28f)
                             }
+
                             "Aoede" -> {
-                                // Melodic & Warm: balanced harmonic warmth
-                                (sample * 0.82f) + (prevSample * 0.18f)
+                                (sample * 0.82f) +
+                                (prevSample * 0.18f)
                             }
+
                             "Fenrir" -> {
-                                // Authoritative & Bold: firm dynamic presence
                                 val diff = sample - prevSample
                                 (sample * 0.90f) + (diff * 0.18f)
                             }
+
                             "Kore" -> {
-                                // Gentle & Calm: gentle softening
-                                (sample * 0.75f) + (prevSample * 0.25f)
+                                (sample * 0.75f) +
+                                (prevSample * 0.25f)
                             }
+
                             else -> sample
                         }
+
                         prevSample = input
 
-                        // 2. Volume gain (linear) with hard clamp to 16-bit range
-                        val scaled = (sample * gain).coerceIn(-32768f, 32767f).toInt()
+                        val scaled =
+                            (sample * gain)
+                                .coerceIn(-32768f, 32767f)
+                                .toInt()
 
-                        processedChunk[byteIndex] = (scaled and 0xFF).toByte()
-                        processedChunk[byteIndex + 1] = ((scaled shr 8) and 0xFF).toByte()
+                        processedChunk[byteIndex] =
+                            (scaled and 0xFF).toByte()
+
+                        processedChunk[byteIndex + 1] =
+                            ((scaled shr 8) and 0xFF).toByte()
                     }
 
-                    audioTrack?.write(processedChunk, 0, processedChunk.size)
+                    audioTrack?.write(
+                        processedChunk,
+                        0,
+                        processedChunk.size
+                    )
                 } catch (e: Exception) {
-                    Log.e(TAG, "Error writing audio chunk", e)
+                    Log.e(TAG, "Translation playback error", e)
                 }
             }
         }
+
+        // تشغيل الصوت الأصلي المحسّن
+        originalPlaybackJob = playerScope.launch {
+            for (chunk in originalAudioChannel) {
+                if (originalMonitorMuted ||
+                    originalMonitorVolume <= 0.01f
+                ) {
+                    continue
+                }
+
+                try {
+                    val volume =
+                        originalMonitorVolume.coerceIn(0f, 1f)
+
+                    val output = ByteArray(chunk.size)
+                    val samples = chunk.size / 2
+
+                    for (i in 0 until samples) {
+                        val index = i * 2
+
+                        val low =
+                            chunk[index].toInt() and 0xFF
+
+                        val high =
+                            chunk[index + 1].toInt()
+
+                        val input =
+                            ((high shl 8) or low).toShort().toFloat()
+
+                        val scaled =
+                            (input * volume)
+                                .coerceIn(-32768f, 32767f)
+                                .toInt()
+
+                        output[index] =
+                            (scaled and 0xFF).toByte()
+
+                        output[index + 1] =
+                            ((scaled shr 8) and 0xFF).toByte()
+                    }
+
+                    originalAudioTrack?.write(
+                        output,
+                        0,
+                        output.size
+                    )
+                } catch (e: Exception) {
+                    Log.e(TAG, "Original playback error", e)
+                }
+            }
+        }
+
+        Log.d(TAG, "Audio players started")
     }
 
-    /** يسرّع التشغيل إذا تراكم الصوت حتى يلحگ الفيديو */
     private fun adjustSpeed(waiting: Int) {
         val speed = when {
             waiting > BYTES_PER_SECOND * 3 -> 1.2f
             waiting > BYTES_PER_SECOND -> 1.1f
             else -> 1.0f
         }
+
         if (speed == currentSpeed) return
-        audioTrack?.let {
-            it.playbackParams = it.playbackParams.setSpeed(speed)
-            currentSpeed = speed
+
+        try {
+            audioTrack?.let {
+                it.playbackParams =
+                    it.playbackParams.setSpeed(speed)
+                currentSpeed = speed
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Speed adjustment failed", e)
         }
     }
 
+    // بيانات صوت الترجمة
     fun playAudioData(data: ByteArray) {
+        if (!isStarted || data.isEmpty()) return
+
         pendingBytes.addAndGet(data.size)
-        audioChannel.trySend(data)
+
+        val result = audioChannel.trySend(data.copyOf())
+
+        if (result.isFailure) {
+            pendingBytes.addAndGet(-data.size)
+        }
     }
 
-    /** Descarta o áudio pendente (ex.: quando o modelo sinaliza interrupção). */
+    // بيانات الصوت الأصلي المحسّن
+    fun playOriginalAudioData(data: ByteArray) {
+        if (!isStarted || data.isEmpty()) return
+
+        originalAudioChannel.trySend(data.copyOf())
+    }
+
+    // التحكم بصوت النسخة المحسّنة
+    fun setOriginalMonitorAudio(
+        volume: Float,
+        isMuted: Boolean
+    ) {
+        originalMonitorVolume = volume.coerceIn(0f, 1f)
+        originalMonitorMuted = isMuted
+    }
+
     fun flush() {
         while (true) {
-            val dropped = audioChannel.tryReceive().getOrNull() ?: break
+            val dropped =
+                audioChannel.tryReceive().getOrNull() ?: break
+
             pendingBytes.addAndGet(-dropped.size)
         }
+
         try {
             audioTrack?.pause()
             audioTrack?.flush()
             audioTrack?.play()
         } catch (e: Exception) {
-            Log.w(TAG, "Error flushing audioTrack", e)
+            Log.w(TAG, "Translation flush error", e)
         }
     }
 
     fun setDubbingAudio(volume: Float, isMuted: Boolean) {
         currentVolume = volume.coerceIn(0f, 1f)
         isDubbingMuted = isMuted
-        // O ganho já é aplicado por software no PCM; o AudioTrack fica em volume unitário
-        // (senão o volume seria aplicado duas vezes).
-        val targetHardwareVolume = if (isMuted) 0f else 1f
+
         try {
-            audioTrack?.setVolume(targetHardwareVolume)
+            audioTrack?.setVolume(
+                if (isMuted) 0f else 1f
+            )
         } catch (e: Exception) {
-            Log.e(TAG, "Error setting dubbing volume", e)
+            Log.e(TAG, "Dubbing volume error", e)
         }
     }
 
-    fun setOriginalMediaAudio(volumeRatio: Float, isMuted: Boolean) {
+    // التحكم بمستوى صوت الوسائط الأصلي كما كان سابقاً.
+    fun setOriginalMediaAudio(
+        volumeRatio: Float,
+        isMuted: Boolean
+    ) {
         try {
-            val baseVol = if (initialMusicVolume > 0) initialMusicVolume else (maxMusicVolume * 0.7f).toInt()
-            val targetVolume = if (isMuted) {
+            val baseVol =
+                if (initialMusicVolume > 0) {
+                    initialMusicVolume
+                } else {
+                    (maxMusicVolume * 0.7f).toInt()
+                }
+
+            val targetVolume =
+                if (isMuted) {
+                    0
+                } else {
+                    (baseVol * volumeRatio.coerceIn(0f, 1f))
+                        .toInt()
+                        .coerceIn(0, maxMusicVolume)
+                }
+
+            audioManager?.setStreamVolume(
+                AudioManager.STREAM_MUSIC,
+                targetVolume,
                 0
-            } else {
-                (baseVol * volumeRatio.coerceIn(0f, 1f)).toInt().coerceIn(0, maxMusicVolume)
-            }
-            audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, targetVolume, 0)
+            )
         } catch (e: Exception) {
-            Log.w(TAG, "Error adjusting STREAM_MUSIC volume", e)
+            Log.w(TAG, "Original media volume error", e)
         }
+    }
+
+    private fun releaseTracks() {
+        try {
+            audioTrack?.stop()
+        } catch (_: Exception) {
+        }
+
+        try {
+            audioTrack?.release()
+        } catch (_: Exception) {
+        }
+
+        try {
+            originalAudioTrack?.stop()
+        } catch (_: Exception) {
+        }
+
+        try {
+            originalAudioTrack?.release()
+        } catch (_: Exception) {
+        }
+
+        audioTrack = null
+        originalAudioTrack = null
     }
 
     fun stop() {
-        // Restore original system music volume
+        if (!isStarted) return
+
+        isStarted = false
+
+        // استرجاع مستوى صوت النظام
         if (restoreMusicVolume >= 0) {
             try {
-                audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, restoreMusicVolume, 0)
+                audioManager?.setStreamVolume(
+                    AudioManager.STREAM_MUSIC,
+                    restoreMusicVolume,
+                    0
+                )
             } catch (e: Exception) {
-                Log.w(TAG, "Error restoring STREAM_MUSIC volume", e)
+                Log.w(TAG, "Volume restore error", e)
             }
         }
 
         playbackJob?.cancel()
+        originalPlaybackJob?.cancel()
+
         playbackJob = null
+        originalPlaybackJob = null
+
         playerScope.cancel()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            focusRequest?.let { audioManager?.abandonAudioFocusRequest(it) }
+            focusRequest?.let {
+                audioManager?.abandonAudioFocusRequest(it)
+            }
         } else {
             @Suppress("DEPRECATION")
             audioManager?.abandonAudioFocus { }
         }
 
-        try {
-            audioTrack?.stop()
-            audioTrack?.release()
-        } catch (e: Exception) {
-            Log.w(TAG, "Error stopping audioTrack", e)
-        }
-        audioTrack = null
+        releaseTracks()
+
+        Log.d(TAG, "Audio players stopped")
     }
 }
