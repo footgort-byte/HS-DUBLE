@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var mainViewModel: MainViewModel
     private val repository by lazy { UserPreferencesRepository(applicationContext) }
     private var openSettingsRequest by mutableStateOf(false)
+    private var pendingJapaneseIraqiMode = false
     
     private val screenCaptureLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -111,7 +112,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun checkPermissionsAndConnect() {
+    private fun checkPermissionsAndConnect(japaneseIraqiMode: Boolean) {
+        pendingJapaneseIraqiMode = japaneseIraqiMode
         lifecycleScope.launch {
             if (repository.apiKeyFlow.first().isBlank()) {
                 Toast.makeText(this@MainActivity, getString(R.string.toast_api_key_missing), Toast.LENGTH_LONG).show()
@@ -150,6 +152,7 @@ class MainActivity : ComponentActivity() {
             action = AudioDubbingForegroundService.ACTION_START
             putExtra(AudioDubbingForegroundService.EXTRA_RESULT_CODE, resultCode)
             putExtra(AudioDubbingForegroundService.EXTRA_RESULT_DATA, data)
+            putExtra(AudioDubbingForegroundService.EXTRA_JAPANESE_IRAQI_MODE, pendingJapaneseIraqiMode)
         }
         ContextCompat.startForegroundService(this, intent)
     }
