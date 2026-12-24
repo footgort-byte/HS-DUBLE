@@ -31,7 +31,7 @@ class AudioPlayerManager(private val context: Context) {
         CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     private val audioChannel =
-        Channel<ByteArray>(Channel.UNLIMITED)
+        Channel<ByteArray>(capacity = 64)
 
     // طابور مستقل للصوت الأصلي المحسّن.
     private val originalAudioChannel =
