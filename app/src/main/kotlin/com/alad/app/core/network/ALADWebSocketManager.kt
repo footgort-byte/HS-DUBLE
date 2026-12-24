@@ -276,13 +276,20 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
                     })
                 })
 
-                if (dialectInstruction.isNotEmpty()) {
-                    put("systemInstruction", JSONObject().apply {
-                        put("parts", JSONArray().put(JSONObject().apply {
-                            put("text", if (japaneseIraqiMode) dialectInstruction else "You are an expert real-time AI live audio dubber. $dialectInstruction. Maintain natural pacing and high clarity.")
-                        }))
-                    })
+                val emotionInstruction = "Preserve the speaker's emotional expression. " +
+                    "When the original audio has sighs, gasps, 'ah', 'oh', 'uff', laughter or crying, " +
+                    "reproduce them in the same place with a matching tone, using natural interjections " +
+                    "of the target language and dialect. Do not skip them, and do not add any that are not in the original."
+                val baseInstruction = when {
+                    japaneseIraqiMode -> dialectInstruction
+                    dialectInstruction.isNotEmpty() -> "You are an expert real-time AI live audio dubber. $dialectInstruction. Maintain natural pacing and high clarity."
+                    else -> "You are an expert real-time AI live audio dubber. Maintain natural pacing and high clarity."
                 }
+                put("systemInstruction", JSONObject().apply {
+                    put("parts", JSONArray().put(JSONObject().apply {
+                        put("text", "$baseInstruction $emotionInstruction")
+                    }))
+                })
 
                 put("inputAudioTranscription", JSONObject())
                 put("outputAudioTranscription", JSONObject())
