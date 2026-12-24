@@ -15,6 +15,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicInteger
 
 class AudioPlayerManager(private val context: Context) {
     private var audioTrack: AudioTrack? = null
@@ -24,6 +25,8 @@ class AudioPlayerManager(private val context: Context) {
     private val playerScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val audioChannel = Channel<ByteArray>(Channel.UNLIMITED)
     private var playbackJob: Job? = null
+    private val pendingBytes = AtomicInteger(0) // الصوت المنتظر بالطابور
+    private var currentSpeed = 1.0f
 
     private var initialMusicVolume: Int = -1   // base usada para a proporção do mixer
     private var restoreMusicVolume: Int = -1    // volume real do usuário, restaurado ao parar
@@ -34,6 +37,7 @@ class AudioPlayerManager(private val context: Context) {
         private const val SAMPLE_RATE = 24000
         private const val CHANNEL_CONFIG = AudioFormat.CHANNEL_OUT_MONO
         private const val AUDIO_FORMAT = AudioFormat.ENCODING_PCM_16BIT
+        private const val BYTES_PER_SECOND = SAMPLE_RATE * 2
     }
 
     @Volatile private var currentVolume: Float = 1.0f
@@ -47,7 +51,7 @@ class AudioPlayerManager(private val context: Context) {
 
     fun start() {
         audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-        
+
         try {
             initialMusicVolume = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: -1
             restoreMusicVolume = initialMusicVolume
@@ -63,14 +67,14 @@ class AudioPlayerManager(private val context: Context) {
             .setUsage(AudioAttributes.USAGE_ASSISTANT)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
-            
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             focusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                 .setAudioAttributes(audioAttributes)
                 .setAcceptsDelayedFocusGain(true)
                 .setOnAudioFocusChangeListener { }
                 .build()
-                
+
             audioManager?.requestAudioFocus(focusRequest!!)
         } else {
             @Suppress("DEPRECATION")
@@ -99,15 +103,19 @@ class AudioPlayerManager(private val context: Context) {
             .build()
 
         audioTrack?.play()
+        currentSpeed = 1.0f
 
         playbackJob = playerScope.launch {
             var prevSample = 0f
             for (chunk in audioChannel) {
+                val waiting = pendingBytes.addAndGet(-chunk.size)
                 if (isDubbingMuted || currentVolume <= 0.01f) {
                     continue
                 }
 
                 try {
+                    runCatching { adjustSpeed(waiting) } // فشل التسريع ما يقطع الصوت
+
                     // Direct software PCM scaling with logarithmic curve for 100% audible control on all devices
                     val vol = currentVolume.coerceIn(0f, 1f)
                     val gain = vol
@@ -167,13 +175,31 @@ class AudioPlayerManager(private val context: Context) {
         }
     }
 
+    /** يسرّع التشغيل إذا تراكم الصوت حتى يلحگ الفيديو */
+    private fun adjustSpeed(waiting: Int) {
+        val speed = when {
+            waiting > BYTES_PER_SECOND * 3 -> 1.2f
+            waiting > BYTES_PER_SECOND -> 1.1f
+            else -> 1.0f
+        }
+        if (speed == currentSpeed) return
+        audioTrack?.let {
+            it.playbackParams = it.playbackParams.setSpeed(speed)
+            currentSpeed = speed
+        }
+    }
+
     fun playAudioData(data: ByteArray) {
+        pendingBytes.addAndGet(data.size)
         audioChannel.trySend(data)
     }
 
     /** Descarta o áudio pendente (ex.: quando o modelo sinaliza interrupção). */
     fun flush() {
-        while (audioChannel.tryReceive().isSuccess) { /* drena a fila */ }
+        while (true) {
+            val dropped = audioChannel.tryReceive().getOrNull() ?: break
+            pendingBytes.addAndGet(-dropped.size)
+        }
         try {
             audioTrack?.pause()
             audioTrack?.flush()
