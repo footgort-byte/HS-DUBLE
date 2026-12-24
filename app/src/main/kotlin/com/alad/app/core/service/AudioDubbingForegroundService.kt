@@ -43,6 +43,7 @@ class AudioDubbingForegroundService : Service() {
         const val ACTION_STOP = "ACTION_STOP"
         const val EXTRA_RESULT_CODE = "EXTRA_RESULT_CODE"
         const val EXTRA_RESULT_DATA = "EXTRA_RESULT_DATA"
+        const val EXTRA_JAPANESE_IRAQI_MODE = "EXTRA_JAPANESE_IRAQI_MODE"
         private const val TAG = "DubbingService"
 
         // Delegated to DubbingSessionRepository for backward compatibility
@@ -99,7 +100,7 @@ class AudioDubbingForegroundService : Service() {
                 }
 
                 if (resultCode != 0 && data != null) {
-                    startDubbing(resultCode, data)
+                    startDubbing(resultCode, data, intent.getBooleanExtra(EXTRA_JAPANESE_IRAQI_MODE, false))
                 } else {
                     // Sem permissão de captura não há o que fazer: não deixa a notificação presa.
                     stopForeground(STOP_FOREGROUND_REMOVE)
@@ -116,7 +117,7 @@ class AudioDubbingForegroundService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun startDubbing(resultCode: Int, data: Intent) {
+    private fun startDubbing(resultCode: Int, data: Intent, japaneseIraqiMode: Boolean = false) {
         // Se já havia sessão, encerra antes de abrir outra.
         stopDubbing()
         val token = synchronized(sessionLock) { ++sessionToken }
@@ -158,14 +159,14 @@ class AudioDubbingForegroundService : Service() {
                 val repository = UserPreferencesRepository(applicationContext)
 
                 val apiKey = repository.apiKeyFlow.first()
-                val targetLang = repository.targetLangFlow.first()
-                val targetDialect = repository.targetDialectFlow.first()
+                val targetLang = if (japaneseIraqiMode) "ar" else repository.targetLangFlow.first()
+                val targetDialect = if (japaneseIraqiMode) "Iraqi Arabic (Baghdadi/Iraqi colloquial)" else repository.targetDialectFlow.first()
                 val volumeRatio = repository.volumeRatioFlow.first()
                 val isDubbingMuted = repository.isDubbingMutedFlow.first()
                 val originalVolume = repository.originalVolumeFlow.first()
                 val isOriginalMuted = repository.isOriginalMutedFlow.first()
-                val voicePersona = repository.voicePersonaFlow.first()
-                val dubbingMode = repository.dubbingModeFlow.first()
+                val voicePersona = if (japaneseIraqiMode) "Aoede" else repository.voicePersonaFlow.first()
+                val dubbingMode = if (japaneseIraqiMode) "HYBRID" else repository.dubbingModeFlow.first()
                 val showDualSubtitles = repository.showDualSubtitlesFlow.first()
 
                 // Sync repository values into the active session
@@ -224,11 +225,12 @@ class AudioDubbingForegroundService : Service() {
 
                 webSocketManager?.connect(
                     apiKey = apiKey,
-                    sourceLang = "",
+                    sourceLang = if (japaneseIraqiMode) "ja" else "",
                     targetLang = targetLang,
                     voicePersona = voicePersona,
                     dubbingMode = dubbingMode,
-                    targetDialect = targetDialect
+                    targetDialect = targetDialect,
+                    japaneseIraqiMode = japaneseIraqiMode
                 )
 
                 // Dynamic observation for audio controls and settings
@@ -255,21 +257,21 @@ class AudioDubbingForegroundService : Service() {
                     }
 
                     // 3. Real-time voice persona timbre shaping without dropping WebSocket
-                    launch {
+                    if (!japaneseIraqiMode) launch {
                         repository.voicePersonaFlow.collect { newVoice ->
                             audioPlayerManager?.setVoicePersona(newVoice)
                         }
                     }
 
                     // 4. Real-time dubbing mode switching without dropping WebSocket
-                    launch {
+                    if (!japaneseIraqiMode) launch {
                         repository.dubbingModeFlow.collect { newMode ->
                             activeDubbingMode = newMode
                         }
                     }
 
                     // 5. Reconnect WebSocket ONLY when target language or dialect genuinely changes
-                    launch {
+                    if (!japaneseIraqiMode) launch {
                         var activeLang = targetLang
                         var activeDialect = targetDialect
                         kotlinx.coroutines.flow.combine(
