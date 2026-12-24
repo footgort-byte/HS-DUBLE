@@ -93,7 +93,8 @@ class MainActivity : ComponentActivity() {
                             MainScreen(
                                 viewModel = mainViewModel,
                                 onNavigateToSettings = { currentScreen = "SETTINGS" },
-                                onConnectClicked = { checkPermissionsAndConnect() },
+                                onConnectClicked = { checkPermissionsAndConnect(japaneseIraqiMode = false) },
+                                onJapaneseIraqiClicked = { checkPermissionsAndConnect(japaneseIraqiMode = true) },
                                 onDisconnectClicked = { stopDubbingService() }
                             )
                         }
