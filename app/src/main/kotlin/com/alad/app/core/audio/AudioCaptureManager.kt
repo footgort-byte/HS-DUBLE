@@ -25,7 +25,8 @@ class AudioCaptureManager {
         const val CHUNK_SIZE = 1280 // 40ms of 16kHz 16-bit mono PCM for ultra-low latency streaming
 
         // إعدادات تكبير الصوت الواطي
-        private const val TARGET_PEAK = 20000f // المستوى المطلوب (أقصى شي 32767)
+        private const val TARGET_PEAK = 16000f // المستوى المطلوب (أقصى شي 32767)
+        private const val MIN_GAIN = 0.5f      // يخفّض الصراخ العالي للنص
         private const val MAX_GAIN = 10f       // أقصى تكبير
         private const val NOISE_FLOOR = 100    // أقل من هذا يعتبر صمت
     }
@@ -103,7 +104,7 @@ class AudioCaptureManager {
             peak = maxOf(peak, abs(samples.get(i).toInt()))
         }
 
-        val target = if (peak > NOISE_FLOOR) (TARGET_PEAK / peak).coerceIn(1f, MAX_GAIN) else 1f
+        val target = if (peak > NOISE_FLOOR) (TARGET_PEAK / peak).coerceIn(MIN_GAIN, MAX_GAIN) else 1f
         // ينزل بسرعة عند الصوت العالي ويصعد بالتدريج عند الواطي
         gain = if (target < gain) target else gain + (target - gain) * 0.1f
 
