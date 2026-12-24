@@ -116,15 +116,17 @@ class AudioPlayerManager(private val context: Context) {
             Log.w(TAG, "Could not query music volume", e)
         }
 
+        // نستخدم مسار accessibility للصوتين المعاد تشغيلهما حتى لا
+        // يتأثرا بكتم STREAM_MUSIC المستخدم لإخفاء النسخة الأصلية.
         val translationAttributes =
             AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                 .build()
 
         val originalAttributes =
             AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                 .build()
 
@@ -460,35 +462,21 @@ class AudioPlayerManager(private val context: Context) {
         }
     }
 
-    // التحكم بمستوى صوت الوسائط الأصلي كما كان سابقاً.
+    // كتم مصدر الوسائط أثناء الجلسة حتى لا نسمع الأصل والنسخة المعالجة معاً.
+    // الصوت المعالج يبقى مسموعاً عبر مسار ACCESSIBILITY وبمستوى مستقل.
+    // يتم استرجاع مستوى STREAM_MUSIC السابق داخل stop().
     fun setOriginalMediaAudio(
         volumeRatio: Float,
         isMuted: Boolean
     ) {
         try {
-            val baseVol =
-                if (initialMusicVolume > 0) {
-                    initialMusicVolume
-                } else {
-                    (maxMusicVolume * 0.7f).toInt()
-                }
-
-            val targetVolume =
-                if (isMuted) {
-                    0
-                } else {
-                    (baseVol * volumeRatio.coerceIn(0f, 1f))
-                        .toInt()
-                        .coerceIn(0, maxMusicVolume)
-                }
-
             audioManager?.setStreamVolume(
                 AudioManager.STREAM_MUSIC,
-                targetVolume,
+                0,
                 0
             )
         } catch (e: Exception) {
-            Log.w(TAG, "Original media volume error", e)
+            Log.w(TAG, "Original media mute error", e)
         }
     }
 
