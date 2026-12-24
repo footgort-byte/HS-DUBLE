@@ -35,7 +35,10 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
         private const val TAG = "ALADWebSocketManager"
         private const val GEMINI_WS_URL =
             "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
-        private const val MAX_PENDING_CHUNKS = 8
+        // AudioCaptureManager sends 20 ms PCM chunks (16 kHz, mono, PCM16).
+        // Keep up to 5 seconds while the socket/setup is not ready, instead of
+        // dropping almost every short utterance during connection startup.
+        private const val MAX_PENDING_CHUNKS = 250
         private const val MAX_RECONNECT_ATTEMPTS = 8
         private const val MAX_BACKOFF_MS = 15_000L
     }
@@ -252,6 +255,18 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
                         put("echoTargetLanguage", true)
                     })
                 })
+                // More sensitive start detection helps capture quiet, one-word
+                // utterances. A 700 ms silence window avoids ending turns too
+                // quickly between short words while keeping response delay modest.
+                put("realtimeInputConfig", JSONObject().apply {
+                    put("automaticActivityDetection", JSONObject().apply {
+                        put("disabled", false)
+                        put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
+                        put("endOfSpeechSensitivity", "END_SENSITIVITY_LOW")
+                        put("prefixPaddingMs", 40)
+                        put("silenceDurationMs", 700)
+                    })
+                })
 
                 if (dialectInstruction.isNotEmpty()) {
                     put("systemInstruction", JSONObject().apply {
@@ -272,6 +287,7 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
     }
 
     fun sendAudioData(pcmData: ByteArray) {
+        if (pcmData.isEmpty()) return
         val base64Audio = Base64.encodeToString(pcmData, Base64.NO_WRAP)
         synchronized(lock) {
             if (!isSetupComplete) {
