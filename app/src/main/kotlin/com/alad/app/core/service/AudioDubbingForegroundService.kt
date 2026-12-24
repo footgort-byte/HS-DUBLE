@@ -192,8 +192,8 @@ class AudioDubbingForegroundService : Service() {
                     audioPlayerManager?.setVoicePersona(voicePersona)
                     audioPlayerManager?.setDubbingAudio(volumeRatio, isDubbingMuted)
                     audioPlayerManager?.setOriginalMediaAudio(originalVolume, isOriginalMuted)
-                    // تشغيل النسخة المعالجة من الصوت الأصلي بمستوى مستقل.
-                    audioPlayerManager?.setOriginalMonitorAudio(originalVolume, false)
+                    // كتم مصدر الوسائط لتجنب الصدى، وتشغيل النسخة المعالجة فقط.
+                    audioPlayerManager?.setOriginalMonitorAudio(originalVolume, isOriginalMuted)
                 }
 
                 webSocketManager?.onStatusChanged = { status ->
@@ -252,9 +252,10 @@ class AudioDubbingForegroundService : Service() {
                             DubbingSessionRepository.originalVolumeRatio,
                             DubbingSessionRepository.isOriginalMuted
                         ) { ratio, muted -> Pair(ratio, muted) }.collect { (ratio, muted) ->
+                            // يبقى المصدر الأصلي مكتوماً، ويتحكم هذا الإعداد
+                            // بمستوى النسخة المعالجة التي يسمعها المستخدم.
                             audioPlayerManager?.setOriginalMediaAudio(ratio, muted)
-                            // لا نكتم النسخة المعالجة عند كتم المصدر؛ تبقى قابلة للاستماع.
-                            audioPlayerManager?.setOriginalMonitorAudio(ratio, false)
+                            audioPlayerManager?.setOriginalMonitorAudio(ratio, muted)
                         }
                     }
 
