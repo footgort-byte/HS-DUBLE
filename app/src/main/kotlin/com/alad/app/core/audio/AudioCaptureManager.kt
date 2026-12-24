@@ -22,7 +22,6 @@ class AudioCaptureManager {
         const val SAMPLE_RATE = 16000
         const val CHANNEL_CONFIG = AudioFormat.CHANNEL_IN_MONO
         const val AUDIO_FORMAT = AudioFormat.ENCODING_PCM_16BIT
-
         const val CHUNK_SIZE = 640
 
         private const val BUFFER_MULTIPLIER = 8
@@ -34,6 +33,7 @@ class AudioCaptureManager {
     @Volatile
     private var audioRecord: AudioRecord? = null
 
+    @Volatile
     private var captureThread: Thread? = null
 
     private val processor = AudioProcessor()
@@ -59,6 +59,7 @@ class AudioCaptureManager {
                     .addMatchingUsage(AudioAttributes.USAGE_GAME)
                     .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
 
+            // استثناء صوت تطبيقنا حتى لا نلتقط الصوت الذي نشغله نحن.
             if (appUid > 0) {
                 configBuilder.excludeUid(appUid)
             }
@@ -114,7 +115,7 @@ class AudioCaptureManager {
             audioRecord = recorder
             isRecording = true
 
-            captureThread = Thread({
+            val thread = Thread({
                 Process.setThreadPriority(
                     Process.THREAD_PRIORITY_URGENT_AUDIO
                 )
@@ -122,7 +123,7 @@ class AudioCaptureManager {
                 val buffer = ByteArray(CHUNK_SIZE)
 
                 try {
-                    while (isRecording) {
+                    while (isRecording && !Thread.currentThread().isInterrupted) {
 
                         val read = recorder.read(
                             buffer,
@@ -132,53 +133,58 @@ class AudioCaptureManager {
                         )
 
                         if (read > 0) {
+                            val processed = processor.process(buffer, read)
 
-                            val processed = processor.process(
-                                buffer,
-                                read
-                            )
-
-                            if (isRecording) {
+                            if (isRecording && processed.isNotEmpty()) {
                                 try {
                                     onAudioData(processed)
                                 } catch (e: Exception) {
                                     Log.e(TAG, "Callback error", e)
                                 }
                             }
-
                         } else if (read < 0) {
-                            Log.e(TAG, "Audio read error: $read")
+                            if (isRecording) {
+                                Log.e(TAG, "Audio read error: $read")
+                            }
                             break
                         }
                     }
-
                 } catch (e: Exception) {
-                    Log.e(TAG, "Capture thread error", e)
-
+                    if (isRecording) {
+                        Log.e(TAG, "Capture thread error", e)
+                    }
                 } finally {
+                    // الخيط وحده مسؤول عن تحرير AudioRecord.
                     synchronized(this) {
-                        isRecording = false
                         if (audioRecord === recorder) {
                             audioRecord = null
+                            isRecording = false
+                        }
+
+                        if (captureThread === Thread.currentThread()) {
+                            captureThread = null
                         }
                     }
 
                     try {
                         recorder.release()
-                    } catch (_: Exception) {
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Recorder release error", e)
                     }
 
                     Log.d(TAG, "Capture thread finished")
                 }
-
             }, "AudioCaptureThread")
 
-            captureThread?.start()
+            captureThread = thread
+            thread.start()
 
             Log.d(TAG, "Audio capture started")
 
         } catch (e: Exception) {
             isRecording = false
+            audioRecord = null
+            captureThread = null
             Log.e(TAG, "Start capture error", e)
         }
     }
@@ -190,19 +196,14 @@ class AudioCaptureManager {
         val recorder = audioRecord
         audioRecord = null
 
+        // لا نستدعي release هنا؛ خيط التسجيل يحرره بنفسه.
         try {
             recorder?.stop()
         } catch (e: Exception) {
             Log.w(TAG, "Stop error", e)
         }
 
-        try {
-            recorder?.release()
-        } catch (e: Exception) {
-            Log.w(TAG, "Release error", e)
-        }
-
-        Log.d(TAG, "Capture stopped")
+        Log.d(TAG, "Capture stop requested")
     }
 
     fun isCapturing(): Boolean = isRecording
@@ -211,7 +212,6 @@ class AudioCaptureManager {
 
         private var previousInput = 0.0
         private var previousOutput = 0.0
-
         private var currentGain = 1.0
 
         private val targetRms = 3000.0
@@ -231,27 +231,23 @@ class AudioCaptureManager {
         ): ByteArray {
 
             val samples = length / 2
-
-            if (samples <= 0) {
-                return ByteArray(0)
-            }
+            if (samples <= 0) return ByteArray(0)
 
             val output = ByteArray(length)
             val filtered = DoubleArray(samples)
 
             var sumSquares = 0.0
 
-            // High-pass / DC blocker
+            // DC blocker / High-pass filter
             for (i in 0 until samples) {
-
                 val index = i * 2
 
                 val low = input[index].toInt() and 0xFF
                 val high = input[index + 1].toInt()
 
-                val sample = (
-                    low or (high shl 8)
-                ).toShort().toDouble()
+                val sample = (low or (high shl 8))
+                    .toShort()
+                    .toDouble()
 
                 val y = sample - previousInput +
                     0.995 * previousOutput
@@ -263,36 +259,28 @@ class AudioCaptureManager {
                 sumSquares += y * y
             }
 
-            // RMS measurement
+            // RMS
             val rms = sqrt(sumSquares / samples)
 
-            // Adaptive gain
+            // Automatic gain control
             val desiredGain = if (rms > 1.0) {
-                (targetRms / rms).coerceIn(
-                    minGain,
-                    maxGain
-                )
+                (targetRms / rms).coerceIn(minGain, maxGain)
             } else {
                 1.0
             }
 
-            // Smooth gain
             currentGain +=
-                (desiredGain - currentGain) *
-                gainSmoothing
+                (desiredGain - currentGain) * gainSmoothing
 
-            // Amplification + soft limiting
+            // Amplification + soft limiter
             for (i in 0 until samples) {
-
                 val amplified = filtered[i] * currentGain
-
                 val limited = softLimit(amplified)
 
                 val sample = limited.toInt()
                     .coerceIn(-32768, 32767)
 
                 val index = i * 2
-
                 output[index] = sample.toByte()
                 output[index + 1] = (sample shr 8).toByte()
             }
@@ -305,15 +293,11 @@ class AudioCaptureManager {
         }
 
         private fun softLimit(value: Double): Double {
-
             val threshold = 28000.0
             val maximum = 32767.0
-
             val magnitude = abs(value)
 
-            if (magnitude <= threshold) {
-                return value
-            }
+            if (magnitude <= threshold) return value
 
             val excess = magnitude - threshold
             val range = maximum - threshold
