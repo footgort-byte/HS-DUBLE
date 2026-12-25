@@ -279,7 +279,8 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
                 val emotionInstruction = "Preserve the speaker's emotional expression. " +
                     "When the original audio has sighs, gasps, 'ah', 'oh', 'uff', laughter or crying, " +
                     "reproduce them in the same place with a matching tone, using natural interjections " +
-                    "of the target language and dialect. Do not skip them, and do not add any that are not in the original."
+                    "of the target language and dialect. Do not skip them, and do not add any that are not in the original."+
+                " Also translate short, mumbled or whispered words spoken between sighs and breaths. Never invent words you did not hear."
                 val baseInstruction = when {
                     japaneseIraqiMode -> dialectInstruction
                     dialectInstruction.isNotEmpty() -> "You are an expert real-time AI live audio dubber. $dialectInstruction. Maintain natural pacing and high clarity."
