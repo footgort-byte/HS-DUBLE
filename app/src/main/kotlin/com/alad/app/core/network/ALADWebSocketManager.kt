@@ -271,7 +271,7 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
                         put("disabled", false)
                         put("startOfSpeechSensitivity", "START_SENSITIVITY_HIGH")
                         put("endOfSpeechSensitivity", "END_SENSITIVITY_LOW")
-                        put("prefixPaddingMs", 300)
+                        put("prefixPaddingMs", 30)
                         put("silenceDurationMs", 700)
                     })
                 })
@@ -309,9 +309,9 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
             ((pcm[2 * i].toInt() and 0xFF) or (pcm[2 * i + 1].toInt() shl 8)).toShort()
         }
         val peak = samples.maxOfOrNull { kotlin.math.abs(it.toInt()) } ?: 0
-        if (peak < 150) return pcm // near silence: do not amplify noise
+        if (peak < 80) return pcm // near silence: do not amplify noise
 
-        val wanted = (20000f / peak).coerceIn(1f, 6f)
+        val wanted = (20000f / peak).coerceIn(1f, 8f)
         // Drop the gain at once for loud audio, raise it gradually for quiet audio.
         inputGain = if (wanted < inputGain) wanted else inputGain + (wanted - inputGain) * 0.3f
 
