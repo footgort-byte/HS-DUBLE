@@ -311,7 +311,7 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
         val peak = samples.maxOfOrNull { kotlin.math.abs(it.toInt()) } ?: 0
         if (peak < 80) return pcm // near silence: do not amplify noise
 
-        val wanted = (20000f / peak).coerceIn(1f, 8f)
+        val wanted = (20000f / peak).coerceIn(1f, 8.8f)
         // Drop the gain at once for loud audio, raise it gradually for quiet audio.
         inputGain = if (wanted < inputGain) wanted else inputGain + (wanted - inputGain) * 0.3f
 
