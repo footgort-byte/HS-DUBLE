@@ -15,6 +15,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -37,6 +39,8 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.stringResource
@@ -450,16 +454,42 @@ fun FloatingCinemaSubtitles(
         label = "listeningAlpha"
     )
 
+    // Box size chosen by the user (saved)
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("overlay_box", Context.MODE_PRIVATE) }
+    var boxWidth by remember { mutableStateOf(prefs.getInt("width", 300)) }
+    var lineCount by remember { mutableStateOf(prefs.getInt("lines", 3)) }
+    var opacity by remember { mutableStateOf(prefs.getInt("opacity", 90)) }
+    fun setOpacity(value: Int) {
+        opacity = value.coerceIn(10, 100)
+        prefs.edit().putInt("opacity", opacity).apply()
+    }
+    fun setWidth(value: Int) {
+        boxWidth = value.coerceIn(200, 360)
+        prefs.edit().putInt("width", boxWidth).apply()
+    }
+    fun setLines(value: Int) {
+        lineCount = value.coerceIn(1, 8)
+        prefs.edit().putInt("lines", lineCount).apply()
+    }
+
+    // Keep the newest words visible
+    val textHeight = with(LocalDensity.current) { (22 * lineCount).sp.toDp() }
+    val scrollState = rememberScrollState()
+    LaunchedEffect(liveSubtitleText, scrollState.maxValue) {
+        scrollState.scrollTo(scrollState.maxValue)
+    }
+
     Box(
         modifier = Modifier
             .padding(horizontal = 16.dp)
-            .widthIn(min = 260.dp, max = 360.dp)
+            .width(boxWidth.dp)
             .clip(RoundedCornerShape(20.dp))
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        Color(0xF0080D1A),
-                        Color(0xF7040710)
+                        Color(0xFF080D1A).copy(alpha = opacity / 100f),
+                        Color(0xFF040710).copy(alpha = opacity / 100f)
                     )
                 )
             )
@@ -535,6 +565,28 @@ fun FloatingCinemaSubtitles(
                 }
             }
 
+            // Size controls
+            Row(
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
+            ) {
+                SizeButton("عرض −") { setWidth(boxWidth - 30) }
+                SizeButton("عرض +") { setWidth(boxWidth + 30) }
+                SizeButton("سطر −") { setLines(lineCount - 1) }
+                SizeButton("سطر +") { setLines(lineCount + 1) }
+            }
+
+            // Background transparency
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
+            ) {
+                SizeButton("شفافية +") { setOpacity(opacity - 10) }
+                Text(text = "الخلفية $opacity%", color = Color.White, fontSize = 11.sp)
+                SizeButton("شفافية −") { setOpacity(opacity + 10) }
+            }
+
             // Subtitle Content (Dual display if available)
             if (liveSubtitleText.isNotEmpty() || (showDualSubtitles && liveSourceSubtitleText.isNotEmpty())) {
                 if (showDualSubtitles && liveSourceSubtitleText.isNotEmpty()) {
@@ -544,6 +596,7 @@ fun FloatingCinemaSubtitles(
                         fontSize = 12.sp,
                         lineHeight = 17.sp,
                         fontWeight = FontWeight.Normal,
+                        maxLines = 2,
                         modifier = Modifier.fillMaxWidth().padding(bottom = 3.dp)
                     )
                 }
@@ -562,7 +615,10 @@ fun FloatingCinemaSubtitles(
                                 blurRadius = 3f
                             )
                         ),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(textHeight)
+                            .verticalScroll(scrollState)
                     )
                 }
             } else {
@@ -576,4 +632,18 @@ fun FloatingCinemaSubtitles(
             }
         }
     }
+}
+
+@Composable
+private fun SizeButton(label: String, onClick: () -> Unit) {
+    Text(
+        text = label,
+        color = Color.White,
+        fontSize = 11.sp,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color.White.copy(alpha = 0.10f))
+            .clickable { onClick() }
+            .padding(horizontal = 8.dp, vertical = 4.dp)
+    )
 }
