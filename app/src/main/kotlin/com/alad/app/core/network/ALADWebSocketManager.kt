@@ -327,8 +327,7 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
 
     fun sendAudioData(pcmData: ByteArray) {
         if (pcmData.isEmpty()) return
-        val base64Audio = Base64.encodeToString(boostQuietAudio(pcmData), Base64.NO_WRAP)
-        synchronized(lock) {
+        val base64Audio = Base64.encodeToString(pcmData, Base64.NO_WRAP)
             if (!isSetupComplete) {
                 pendingAudio.addLast(base64Audio)
                 while (pendingAudio.size > MAX_PENDING_CHUNKS) pendingAudio.removeFirst()
