@@ -12,7 +12,8 @@ import android.os.Process
 import android.util.Log
 import kotlin.math.abs
 import kotlin.math.exp
-import kotlin.math.sqrt
+import kotlin.math.log10
+import kotlin.math.pow
 
 class AudioCaptureManager {
 
@@ -212,17 +213,30 @@ class AudioCaptureManager {
         private var previousInput = 0.0
         private var previousOutput = 0.0
 
-        private var currentGain = 1.0
+        private var envelope = 0.0
 
-        private val targetRms = 3000.0
-        private val maxGain = 5.0
-        private val minGain = 0.7
-        private val gainSmoothing = 0.20
+        // Compressor settings
+        private val thresholdDb = -24.0  // compression starts above this level
+        private val ratio = 3.0          // strength of compression
+        private val makeupDb = 18.0      // lift applied to whispers (about 8x)
+        private val gateLowDb = -65.0    // below this: no lift (background noise)
+        private val gateHighDb = -55.0   // above this: full lift
+
+        private val attack = exp(-1.0 / (0.005 * SAMPLE_RATE))  // 5 ms
+        private val release = exp(-1.0 / (0.200 * SAMPLE_RATE)) // 200 ms
 
         fun reset() {
             previousInput = 0.0
             previousOutput = 0.0
-            currentGain = 1.0
+            envelope = 0.0
+        }
+
+        private fun gainFor(level: Double): Double {
+            val levelDb = 20.0 * log10(level / 32768.0 + 1e-9)
+            val lift = makeupDb *
+                ((levelDb - gateLowDb) / (gateHighDb - gateLowDb)).coerceIn(0.0, 1.0)
+            val reduction = maxOf(0.0, levelDb - thresholdDb) * (1.0 - 1.0 / ratio)
+            return 10.0.pow((lift - reduction) / 20.0)
         }
 
         fun process(
@@ -238,8 +252,6 @@ class AudioCaptureManager {
 
             val output = ByteArray(length)
             val filtered = DoubleArray(samples)
-
-            var sumSquares = 0.0
 
             // High-pass / DC blocker
             for (i in 0 until samples) {
@@ -260,33 +272,16 @@ class AudioCaptureManager {
                 previousOutput = y
 
                 filtered[i] = y
-                sumSquares += y * y
             }
 
-            // RMS measurement
-            val rms = sqrt(sumSquares / samples)
-
-            // Adaptive gain
-            val desiredGain = if (rms > 1.0) {
-                (targetRms / rms).coerceIn(
-                    minGain,
-                    maxGain
-                )
-            } else {
-                1.0
-            }
-
-            // Smooth gain
-            currentGain +=
-                (desiredGain - currentGain) *
-                gainSmoothing
-
-            // Amplification + soft limiting
+            // Compressor + soft limiting
             for (i in 0 until samples) {
 
-                val amplified = filtered[i] * currentGain
+                val magnitude = abs(filtered[i])
+                val coefficient = if (magnitude > envelope) attack else release
+                envelope = coefficient * envelope + (1.0 - coefficient) * magnitude
 
-                val limited = softLimit(amplified)
+                val limited = softLimit(filtered[i] * gainFor(envelope))
 
                 val sample = limited.toInt()
                     .coerceIn(-32768, 32767)
