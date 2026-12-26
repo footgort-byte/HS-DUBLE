@@ -383,9 +383,9 @@ class AudioPlayerManager(private val context: Context) {
 
     private fun adjustSpeed(waiting: Int) {
         val speed = when {
-            waiting > BYTES_PER_SECOND * 3 -> 1.3f
-            waiting > BYTES_PER_SECOND -> 1.25f
-            else -> 1.1f
+            waiting > BYTES_PER_SECOND * 3 -> 1.25f
+            waiting > BYTES_PER_SECOND -> 1.15f
+            else -> 1.05f
         }
 
         if (speed == currentSpeed) return
