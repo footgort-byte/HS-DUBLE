@@ -218,9 +218,9 @@ class AudioCaptureManager {
         // Compressor settings
         private val thresholdDb = -24.0  // compression starts above this level
         private val ratio = 3.0          // strength of compression
-        private val makeupDb = 18.0      // lift applied to whispers (about 8x)
-        private val gateLowDb = -65.0    // below this: no lift (background noise)
-        private val gateHighDb = -55.0   // above this: full lift
+        private val makeupDb = 22.0      // lift applied to whispers (about 8x)
+        private val gateLowDb = -70.0    // below this: no lift (background noise)
+        private val gateHighDb = -60.0   // above this: full lift
 
         private val attack = exp(-1.0 / (0.005 * SAMPLE_RATE))  // 5 ms
         private val release = exp(-1.0 / (0.200 * SAMPLE_RATE)) // 200 ms
