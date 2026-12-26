@@ -198,7 +198,7 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
             }
         }
 
-        if (serverContent.optBoolean("interrupted", false)) onInterrupted?.invoke()
+        // "interrupted" is ignored so new speech does not cut off the dubbing that is playing.
 
         if (serverContent.optBoolean("turnComplete", false) || serverContent.optBoolean("turn_complete", false)) {
             onTurnComplete?.invoke()
@@ -251,7 +251,7 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
                 put("model", "models/gemini-4-live-translate")
                 put("generationConfig", JSONObject().apply {
                     put("responseModalities", JSONArray().put("AUDIO"))
-                    put("speechConfig", JSONObject().apply {
+                    if (voicePersona != "auto") put("speechConfig", JSONObject().apply {
                         put("voiceConfig", JSONObject().apply {
                             put("prebuiltVoiceConfig", JSONObject().apply {
                                 put("voiceName", voicePersona)
@@ -279,8 +279,8 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
                 val emotionInstruction = "Preserve the speaker's emotional expression. " +
                     "When the original audio has sighs, gasps, 'ah', 'oh', 'uff', laughter or crying, " +
                     "reproduce them in the same place with a matching tone, using natural interjections " +
-                    "of the target language and dialect. Do not skip them, and do not add any that are not in the original."+
-                " Also translate short, mumbled or whispered words spoken between sighs and breaths. Never invent words you did not hear."
+                    "of the target language and dialect. Do not skip them, and do not add any that are not in the original." +
+                    " Also translate short, mumbled or whispered words spoken between sighs and breaths. Never invent words you did not hear."
                 val baseInstruction = when {
                     japaneseIraqiMode -> dialectInstruction
                     dialectInstruction.isNotEmpty() -> "You are an expert real-time AI live audio dubber. $dialectInstruction. Maintain natural pacing and high clarity."
@@ -302,32 +302,10 @@ class ALADWebSocketManager(private val client: OkHttpClient) {
         ws.send(setupPayload.toString())
     }
 
-    private var inputGain = 1f
-
-    // Raises whispers and quiet speech (16-bit little-endian PCM) without clipping loud parts.
-    private fun boostQuietAudio(pcm: ByteArray): ByteArray {
-        val samples = ShortArray(pcm.size / 2) { i ->
-            ((pcm[2 * i].toInt() and 0xFF) or (pcm[2 * i + 1].toInt() shl 8)).toShort()
-        }
-        val peak = samples.maxOfOrNull { kotlin.math.abs(it.toInt()) } ?: 0
-        if (peak < 70) return pcm // near silence: do not amplify noise
-
-        val wanted = (19000f / peak).coerceIn(1f, 10f)
-        // Drop the gain at once for loud audio, raise it gradually for quiet audio.
-        inputGain = if (wanted < inputGain) wanted else inputGain + (wanted - inputGain) * 0.3f
-
-        val out = pcm.copyOf()
-        for (i in samples.indices) {
-            val v = (samples[i] * inputGain).toInt().coerceIn(-32768, 32767)
-            out[2 * i] = v.toByte()
-            out[2 * i + 1] = (v shr 8).toByte()
-        }
-        return out
-    }
-
     fun sendAudioData(pcmData: ByteArray) {
         if (pcmData.isEmpty()) return
         val base64Audio = Base64.encodeToString(pcmData, Base64.NO_WRAP)
+        synchronized(lock) {
             if (!isSetupComplete) {
                 pendingAudio.addLast(base64Audio)
                 while (pendingAudio.size > MAX_PENDING_CHUNKS) pendingAudio.removeFirst()
