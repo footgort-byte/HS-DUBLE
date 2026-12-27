@@ -14,7 +14,7 @@ import java.nio.ByteOrder
 class SpeechDenoiser(context: Context) {
 
     // How strongly noise is removed (dB). Higher removes more, but may also remove whispers.
-    private val strengthDb = 20f
+    private val strengthDb = 12f
 
     private var filter: NativeDeepFilterNet? = try {
         NativeDeepFilterNet(context.applicationContext).also { it.setAttenuationLimit(strengthDb) }
