@@ -298,7 +298,7 @@ class AudioDubbingForegroundService : Service() {
                     }
                 }
 
-                audioCaptureManager = AudioCaptureManager()
+                audioCaptureManager = AudioCaptureManager(this)
                 val appUid = applicationInfo.uid
 
                 mediaProjection?.let { projection ->
