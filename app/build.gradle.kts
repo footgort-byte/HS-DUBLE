@@ -90,6 +90,7 @@ android {
 }
 
 dependencies {
+    implementation("io.github.kaleyravideo:android-deepfilternet:0.0.8")
 
     implementation("androidx.core:core-ktx:1.12.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.7.0")
